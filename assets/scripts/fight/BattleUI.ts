@@ -2,6 +2,7 @@ import {
     Color, Graphics, Label, Layers, Node, tween, UIOpacity, UITransform, Vec3,
 } from 'cc';
 import { CHARACTERS } from './BattleConfig';
+import { HitboxPanel } from './HitboxPanel';
 import type { SkillDef } from './SkillTypes';
 import { clamp, getViewport, Viewport } from './Viewport';
 
@@ -552,12 +553,14 @@ class Checkbox {
 
 export interface BattleUICallbacks {
     /** index 对应技能列表下标（skill1 → 0） */
-    onSkill: (index: number) => void;
+    onSkill: (index: number, seekT?: number, soft?: boolean) => void;
     onSpeedTap: () => void;
     /** 顶部/设置面板切换「循环战斗」 */
     onToggleLoop: (loop: boolean) => void;
     /** 顶部切换「自动释放技能」（只作用于左方 / 玩家） */
     onToggleAutoSkill: (on: boolean) => void;
+    /** 顶部模式切换：false = 模拟战斗，true = 技能调试（木桩 + hitbox 标定） */
+    onToggleMode: (debug: boolean) => void;
     onOpenSettings: () => void;
     onCloseSettings: () => void;
     onRestart: () => void;
@@ -587,7 +590,9 @@ export class BattleUI {
     private readonly _speedBtn: FlatButton;
     private readonly _loopBtn: FlatButton;
     private readonly _autoBtn: FlatButton;
-    private readonly _title: Label;
+    /** 顶部模式切换：模拟战斗 / 技能调试（替代原「模拟战斗」标题） */
+    private readonly _modeBattleBtn: FlatButton;
+    private readonly _modeDebugBtn: FlatButton;
     /** 连胜 / 当前第几场（循环模式才有值，-1 表示隐藏） */
     private readonly _streakLabel: Label;
     private _streak = -1;
@@ -623,6 +628,8 @@ export class BattleUI {
     private _settingMask!: Node;
     private _settingMaskG!: Graphics;
     private _settingPanel!: Node;
+    /** hitbox 标定面板（由顶部「技能调试」模式开关驱动） */
+    private readonly _hitboxPanel: HitboxPanel;
     private readonly _speedBtns: FlatButton[] = [];
     private _leftDd!: Dropdown;
     private _rightDd!: Dropdown;
@@ -645,6 +652,11 @@ export class BattleUI {
 
         this.root = makeNode('ui', parent, this._vp.width, this._vp.height);
 
+        // hitbox 标定面板：只读 Probe 数据，不改战斗状态
+        // 「播放」直接复用技能栏回调（下标同为左方技能列表），免去够被面板挡住的技能栏
+        this._hitboxPanel = new HitboxPanel(this.root,
+            (index, seekT, soft) => this._cb.onSkill(index, seekT, soft));
+
         // ---- 顶部：设置 / 循环 / 自动 / 标题 / 速度 ----
         this._settingsBtn = new FlatButton(this.root, '设置', BTN_W, BTN_H, 0, 0, () => this._cb.onOpenSettings(), { fontSize: 21 });
         this._loopBtn = new FlatButton(this.root, '循环', BTN_W, BTN_H, 0, 0, () => {
@@ -657,14 +669,13 @@ export class BattleUI {
             this._cb.onToggleAutoSkill(this._autoOn);
         }, { fontSize: 21 });
         this._speedBtn = new FlatButton(this.root, 'x1', BTN_W, BTN_H, 0, 0, () => this._cb.onSpeedTap(), { fontSize: 21 });
-        this._title = makeNode('title', this.root, 400, BTN_H).addComponent(Label);
-        this._title.string = '模拟战斗';
-        this._title.fontSize = 26;
-        this._title.lineHeight = BTN_H;
-        this._title.color = hex(C_TEXT_DIM);
-        this._title.verticalAlign = Label.VerticalAlign.CENTER;
-        this._title.overflow = Label.Overflow.NONE;
-        (this._title as any).isBold = true;
+        // 模式切换占据原标题位：唯一入口，选中态高亮，状态由 BattleManager 回写
+        this._modeBattleBtn = new FlatButton(this.root, '模拟战斗', 132, BTN_H, 0, 0,
+            () => this._cb.onToggleMode(false), { fontSize: 21 });
+        this._modeDebugBtn = new FlatButton(this.root, '技能调试', 132, BTN_H, 0, 0,
+            () => this._cb.onToggleMode(true), { fontSize: 21 });
+        this._modeBattleBtn.setSelected(true);
+        this._modeDebugBtn.setSelected(false);
 
         // 连胜提示（循环模式显示，竖排紧跟标题下方）
         this._streakLabel = makeNode('streak', this.root, 320, 30).addComponent(Label);
@@ -778,24 +789,21 @@ export class BattleUI {
         this._autoBtn.setPos(leftEdge + BTN_W * 2.5 + btnGap * 2, topY);
         this._speedBtn.setPos(rightEdge - BTN_W / 2, topY);
 
-        // 标题可用的横向区间（左右避让按钮，精确不重叠）
+        // 模式切换占据原标题位：左右避让按钮，窄屏等比缩小而非重叠
         const tLeft = leftEdge + BTN_W * 3 + btnGap * 2 + 12;
         const tRight = rightEdge - BTN_W - 12;
-        const titleAvail = Math.max(100, tRight - tLeft);
-        const titleCx = (tLeft + tRight) / 2;
+        const switchAvail = Math.max(140, tRight - tLeft);
+        const switchCx = (tLeft + tRight) / 2;
+        const modeW = 132;
+        const modeScale = Math.min(1, (switchAvail - 8) / (modeW * 2));
+        this._modeBattleBtn.node.setScale(modeScale, modeScale, 1);
+        this._modeDebugBtn.node.setScale(modeScale, modeScale, 1);
+        this._modeBattleBtn.setPos(switchCx - modeW * modeScale / 2 - 4, topY);
+        this._modeDebugBtn.setPos(switchCx + modeW * modeScale / 2 + 4, topY);
 
-        const tNode = this._title.node;
-        setSize(tNode, titleAvail, BTN_H);
-        tNode.setPosition(titleCx, topY, 0);
-        if (titleAvail >= 380) {
-            this._title.string = '模拟战斗';
-            this._title.fontSize = 26;
-        } 
-        this._title.lineHeight = BTN_H;
-
-        // 连胜提示挂在标题下方（循环模式才显示）
-        setSize(this._streakLabel.node, titleAvail, 30);
-        this._streakLabel.node.setPosition(titleCx, topY - BTN_H / 2 - 16, 0);
+        // 连胜提示挂在切换按钮下方（循环模式才显示）
+        setSize(this._streakLabel.node, switchAvail, 30);
+        this._streakLabel.node.setPosition(switchCx, topY - BTN_H / 2 - 16, 0);
 
         // ---------------- 底部：技能栏 / 能量 / 日志 ----------------
         const skillY = -halfH + s.bottom + BOTTOM_PAD + SKILL_H / 2;
@@ -829,6 +837,9 @@ export class BattleUI {
         const ss = Math.min(1, usableW / 640, (H - s.top - s.bottom - 60) / 860);
         this._settingPanel.setScale(ss, ss, 1);
 
+        // hitbox 标定面板
+        this._hitboxPanel.layout(W, H);
+
         // 加载提示
         if (this._loading) {
             setSize(this._loading, W, 100);
@@ -855,6 +866,31 @@ export class BattleUI {
         const l = CHARACTERS.find((c) => c.id === leftId) ?? CHARACTERS[0];
         this.setSkills(l ? l.skills : []);
         this.setEnergy(0);
+        // hitbox 标定面板跟随当前主角（玩家侧）的技能列表
+        this._hitboxCharId = leftId;
+        this._hitboxPanel.setContext(leftId, l ? l.skills : []);
+    }
+
+    private _hitboxCharId = '';
+
+    /** 顶部模式切换的选中态（由 BattleManager 唯一写入，避免双状态源） */
+    public setMode (debug: boolean): void {
+        this._modeBattleBtn.setSelected(!debug);
+        this._modeDebugBtn.setSelected(debug);
+    }
+
+    /** 技能调试模式：显示/隐藏 hitbox 标定面板 */
+    public setHitboxPanelVisible (on: boolean): void {
+        if (on) {
+            const l = CHARACTERS.find((c) => c.id === this._hitboxCharId) ?? CHARACTERS[0];
+            this._hitboxPanel.setContext(this._hitboxCharId, l ? l.skills : []);
+        }
+        this._hitboxPanel.setVisible(on);
+    }
+
+    /** 空格暂停/继续标定时同步面板提示 */
+    public setHitboxPaused (paused: boolean): void {
+        this._hitboxPanel.setPaused(paused);
     }
 
     /** 配置加载完成后，同步设置面板里的角色名（下拉项在构建时已按 CHARACTERS 生成） */

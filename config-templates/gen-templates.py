@@ -449,15 +449,25 @@ EXTRAS = {
 
     'hit': [
         ('h2', '3. 这张表怎么组织'),
-        ('p', '一行 = 一个打击点。一个技能想打几下就写几行，运行时按 at 升序依次结算'
-              '（at 相同时按 hit 序号）。'),
+        ('p', '一行 = 一个打击点。一个技能想打几下就写几行：at 填了毫秒就按 at 升序结算'
+              '（at 相同时按 hit 序号）；at 整组留空则按 Spine 帧事件的触发顺序、'
+              '与 hit 段号一一对应结算。'),
         ('p', '用 charId + slot 关联 skill 表：同一角色、同一槽位的所有行，组成该技能的打击点列表。'),
         ('h2', '4. at 怎么定（最常问）'),
-        ('p', '秒数 = (at ÷ 10000) × (skill 表里的 duration ÷ 10000)。'
-              '例：duration = 14500（1.45 秒）、at = 5600（0.56）→ 0.81 秒。'),
-        ('p', '取值思路：在 Spine 编辑器里放一遍动作，找到武器或拳头「砸到对手」的那一帧，'
-              '用「该帧时间 ÷ 动作总时长」算出 0~1 的比例，再 × 10000 填进来。'),
-        ('p', '运行时会打印「打击点 0.81s」，直接对照就知道有没有对准，不用盲猜。'),
+        ('p', '两种写法，二选一，且同一技能的打击点必须整组统一（混填导出直接报错）：'),
+        ('p', '① 留空（推荐）：时刻由 Spine 骨架里的帧事件提供。在 Spine 编辑器给骨架建一个名为 hit '
+              '的事件（无参数），再在动画的每个打击帧上插 key —— 配了几段就插几个，'
+              '运行时按触发顺序与 hit 段号一一对应。好处是改动画不用回头改表，'
+              '连刺那种一秒钟打十来下的技能也不用去数毫秒。'),
+        ('p', '② 填毫秒：静态时刻，得自己对动画核。秒数 = skill 表 duration ÷ 1000；'
+              'at 就是这一段在动画里的绝对毫秒。'
+              '例：duration = 1450（1.45 秒）、at = 810 → 0.81 秒。'),
+        ('p', '要填毫秒时的取值思路：把动画放一遍，看武器或拳头「砸到对手」那一帧在整段里的比例 p，'
+              'at = duration × p。'),
+        ('p', '运行时日志会打印「打击点 0.81s / 1.20s …」，帧事件模式打印「打击点 N 段（随 Spine 帧事件）」，'
+              '直接对照就知道有没有对准，不用盲猜。'),
+        ('note', '帧事件模式的前提是骨架里真有 hit 事件。没有的话运行时会在动作结束时把缺的段补发'
+                 '（伤害不丢，但会挤在末尾一起爆），并在控制台告警一次。'),
         ('note', '段号（hit）是这一行的身份：同一个 charId + slot 下不能重复。'
                  '重复时导出工具直接报错拦住，因为两段会在同一时刻各结算一次，'
                  '等于伤害悄悄翻倍，跑起来没有任何报错。留空会按行序自动编号，'
@@ -953,6 +963,11 @@ def main():
         print('')
     targets = [args.only] if args.only else schema.row_tables()
     kv_targets = [args.only] if args.only else schema.kv_tables()
+    # --only 传的是单一表名，它只会落在行式表或键值表其中一边；
+    # 原来把同一个名字同时塞进两个列表，--only hit 会撞上「没有这张键值表」直接退出。
+    if args.only:
+        targets = targets if args.only in schema.TABLES else []
+        kv_targets = kv_targets if args.only in schema.KV_TABLES else []
 
     for table in targets:
         if table not in schema.TABLES:
@@ -962,6 +977,10 @@ def main():
         if table not in schema.KV_TABLES:
             print(f'✖ 没有这张键值表：{table}（可用：{", ".join(schema.kv_tables())}）', file=sys.stderr)
             return 2
+    if args.only and not targets and not kv_targets:
+        print(f'✖ 没有这张表：{args.only}'
+              f'（可用：{", ".join(schema.row_tables() + schema.kv_tables())}）', file=sys.stderr)
+        return 2
 
     skipped = []
 

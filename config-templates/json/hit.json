@@ -4,84 +4,84 @@
       "charId": "E200004",
       "slot": 1,
       "hit": 1,
-      "at": 650,
+      "at": 750,
       "e1": "dmg:14000"
     },
     {
       "charId": "E200004",
       "slot": 2,
       "hit": 1,
-      "at": 550,
+      "at": 733,
       "e1": "dmg:2000"
     },
     {
       "charId": "E200004",
       "slot": 2,
       "hit": 2,
-      "at": 550,
+      "at": 733,
       "e1": "dmg:2000"
     },
     {
       "charId": "E200004",
       "slot": 2,
       "hit": 3,
-      "at": 1050,
+      "at": 1400,
       "e1": "dmg:2000"
     },
     {
       "charId": "E200004",
       "slot": 2,
       "hit": 4,
-      "at": 1550,
+      "at": 2067,
       "e1": "dmg:2000"
     },
     {
       "charId": "E200004",
       "slot": 2,
       "hit": 5,
-      "at": 1650,
+      "at": 2200,
       "e1": "dmg:2000"
     },
     {
       "charId": "H30027",
       "slot": 1,
       "hit": 1,
-      "at": 495,
+      "at": 675,
       "e1": "dmg:16000"
     },
     {
       "charId": "H30027",
       "slot": 2,
       "hit": 1,
-      "at": 832,
+      "at": 953,
       "e1": "dmg:26000"
     },
     {
       "charId": "H30032",
       "slot": 1,
       "hit": 1,
-      "at": 600,
+      "at": 750,
       "e1": "dmg:17000"
     },
     {
       "charId": "H30032",
       "slot": 2,
       "hit": 1,
-      "at": 350,
+      "at": 292,
       "e1": "dmg:7200"
     },
     {
       "charId": "H30032",
       "slot": 2,
       "hit": 2,
-      "at": 550,
+      "at": 458,
       "e1": "dmg:7200"
     },
     {
       "charId": "H30032",
       "slot": 2,
       "hit": 3,
-      "at": 750,
+      "at": 625,
       "e1": "dmg:7200"
     },
     {
@@ -102,35 +102,35 @@
       "charId": "H30039",
       "slot": 1,
       "hit": 1,
-      "at": 750,
+      "at": 866,
       "e1": "heal:3200"
     },
     {
       "charId": "H30039",
       "slot": 2,
       "hit": 1,
-      "at": 1045,
+      "at": 1283,
       "e1": "dmg:23000"
     },
     {
       "charId": "H30047",
       "slot": 1,
       "hit": 1,
-      "at": 440,
+      "at": 560,
       "e1": "dmg:9500"
     },
     {
       "charId": "H30047",
       "slot": 1,
       "hit": 2,
-      "at": 682,
+      "at": 868,
       "e1": "dmg:9500"
     },
     {
       "charId": "H30047",
       "slot": 2,
       "hit": 1,
-      "at": 600,
+      "at": 700,
       "e1": "dmg:19000"
     },
     {
@@ -151,49 +151,49 @@
       "charId": "zhaoyun",
       "slot": 1,
       "hit": 1,
-      "at": 495,
+      "at": 525,
       "e1": "dmg:15000"
     },
     {
       "charId": "zhaoyun",
       "slot": 2,
       "hit": 1,
-      "at": 750,
+      "at": 1084,
       "e1": "dmg:22000"
     },
     {
       "charId": "zhaoyun",
       "slot": 3,
       "hit": 1,
-      "at": 1045,
+      "at": 1962,
       "e1": "dmg:30000"
     },
     {
       "charId": "zhaoyun",
       "slot": 4,
       "hit": 1,
-      "at": 704,
+      "at": 1173,
       "e1": "dmg:14000"
     },
     {
       "charId": "zhaoyun",
       "slot": 4,
       "hit": 2,
-      "at": 1100,
+      "at": 1834,
       "e1": "dmg:14000"
     },
     {
       "charId": "zhaoyun",
       "slot": 4,
       "hit": 3,
-      "at": 1540,
+      "at": 2567,
       "e1": "dmg:14000"
     },
     {
       "charId": "zhangliao",
       "slot": 1,
       "hit": 1,
-      "at": 1066,
+      "at": 1421,
       "e1": "dmg:15000"
     },
     {
@@ -227,7 +227,7 @@
     {
       "charId": "zhangliao",
       "slot": 2,
-      "hit": 6,
+      "hit": 5,
       "at": 900,
       "e1": "dmg:5100"
     },
@@ -235,252 +235,252 @@
       "charId": "zhangliao",
       "slot": 3,
       "hit": 1,
-      "at": 1120,
+      "at": 1141,
       "e1": "dmg:28000"
     },
     {
       "charId": "zhoutai",
       "slot": 1,
       "hit": 1,
-      "at": 506,
+      "at": 537,
       "e1": "dmg:16000"
     },
     {
       "charId": "zhoutai",
       "slot": 2,
       "hit": 1,
-      "at": 884,
+      "at": 1075,
       "e1": "dmg:26000"
     },
     {
       "charId": "xuzhu",
       "slot": 1,
       "hit": 1,
-      "at": 700,
+      "at": 778,
       "e1": "dmg:15000"
     },
     {
       "charId": "xuzhu",
       "slot": 2,
       "hit": 1,
-      "at": 1600,
+      "at": 2077,
       "e1": "dmg:2500"
     },
     {
       "charId": "xuzhu",
       "slot": 2,
       "hit": 2,
-      "at": 1700,
+      "at": 2207,
       "e1": "dmg:2500"
     },
     {
       "charId": "xuzhu",
       "slot": 2,
       "hit": 3,
-      "at": 1833,
+      "at": 2380,
       "e1": "dmg:2500"
     },
     {
       "charId": "qiangbing",
       "slot": 1,
       "hit": 1,
-      "at": 462,
+      "at": 560,
       "e1": "dmg:14000"
     },
     {
       "charId": "qiangbing",
       "slot": 2,
       "hit": 1,
-      "at": 700,
+      "at": 917,
       "e1": "dmg:22000"
     },
     {
       "charId": "mulan",
       "slot": 1,
       "hit": 1,
-      "at": 552,
+      "at": 767,
       "e1": "dmg:15000"
     },
     {
       "charId": "mulan",
       "slot": 2,
       "hit": 1,
-      "at": 765,
+      "at": 1125,
       "e1": "heal:2200"
     },
     {
       "charId": "mulan",
       "slot": 3,
       "hit": 1,
-      "at": 1155,
+      "at": 2475,
       "e1": "dmg:26000"
     },
     {
       "charId": "mulan",
       "slot": 4,
       "hit": 1,
-      "at": 704,
+      "at": 800,
       "e1": "dmg:13000"
     },
     {
       "charId": "mulan",
       "slot": 4,
       "hit": 2,
-      "at": 1100,
+      "at": 1250,
       "e1": "dmg:13000"
     },
     {
       "charId": "mulan",
       "slot": 4,
       "hit": 3,
-      "at": 1496,
+      "at": 1700,
       "e1": "dmg:13000"
     },
     {
       "charId": "lvbu",
       "slot": 1,
       "hit": 1,
-      "at": 728,
+      "at": 746,
       "e1": "dmg:16000"
     },
     {
       "charId": "lvbu",
       "slot": 2,
       "hit": 1,
-      "at": 550,
+      "at": 551,
       "e1": "dmg:6000"
     },
     {
       "charId": "lvbu",
       "slot": 2,
       "hit": 2,
-      "at": 1050,
+      "at": 1051,
       "e1": "dmg:2500"
     },
     {
       "charId": "lvbu",
       "slot": 2,
       "hit": 3,
-      "at": 1550,
+      "at": 1552,
       "e1": "dmg:2500"
     },
     {
       "charId": "lvbu",
       "slot": 2,
       "hit": 4,
-      "at": 1650,
+      "at": 1652,
       "e1": "dmg:2500"
     },
     {
       "charId": "lvbu",
       "slot": 2,
       "hit": 5,
-      "at": 1750,
+      "at": 1752,
       "e1": "dmg:2500"
     },
     {
       "charId": "lvbu",
       "slot": 2,
       "hit": 6,
-      "at": 1820,
+      "at": 1822,
       "e1": "dmg:2500"
     },
     {
       "charId": "lvbu",
       "slot": 2,
       "hit": 7,
-      "at": 1880,
+      "at": 1882,
       "e1": "dmg:2500"
     },
     {
       "charId": "lvbu",
       "slot": 2,
       "hit": 8,
-      "at": 1960,
+      "at": 1962,
       "e1": "dmg:2500"
     },
     {
       "charId": "lvbu",
       "slot": 2,
       "hit": 9,
-      "at": 2060,
+      "at": 2062,
       "e1": "dmg:2500"
     },
     {
       "charId": "lvbu",
       "slot": 2,
       "hit": 10,
-      "at": 2150,
+      "at": 2152,
       "e1": "dmg:2500"
     },
     {
       "charId": "lvbu",
       "slot": 2,
       "hit": 11,
-      "at": 2200,
+      "at": 2202,
       "e1": "dmg:2500"
     },
     {
       "charId": "lvbu",
       "slot": 2,
       "hit": 12,
-      "at": 2300,
+      "at": 2302,
       "e1": "dmg:2500"
     },
     {
       "charId": "lvbu",
       "slot": 2,
       "hit": 13,
-      "at": 2330,
+      "at": 2332,
       "e1": "dmg:2500"
     },
     {
       "charId": "lvbu",
       "slot": 3,
       "hit": 1,
-      "at": 2520,
+      "at": 2426,
       "e1": "dmg:30000"
     },
     {
       "charId": "guanyu",
       "slot": 1,
       "hit": 1,
-      "at": 506,
+      "at": 613,
       "e1": "dmg:17000"
     },
     {
       "charId": "guanyu",
       "slot": 2,
       "hit": 1,
-      "at": 936,
+      "at": 1300,
       "e1": "dmg:24000"
     },
     {
       "charId": "guanyu",
       "slot": 3,
       "hit": 1,
-      "at": 1100,
+      "at": 1448,
       "e1": "dmg:29000"
     },
     {
       "charId": "guanyu",
       "slot": 4,
       "hit": 1,
-      "at": 682,
+      "at": 796,
       "e1": "dmg:14000"
     },
     {
       "charId": "guanyu",
       "slot": 4,
       "hit": 2,
-      "at": 1078,
+      "at": 1258,
       "e1": "dmg:14000"
     },
     {
       "charId": "guanyu",
       "slot": 4,
       "hit": 3,
-      "at": 1474,
+      "at": 1720,
       "e1": "dmg:14000"
     }
   ]

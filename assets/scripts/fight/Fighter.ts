@@ -2,7 +2,7 @@ import {
     Color, Graphics, Label, Layers, Node, Tween, tween, UIOpacity, UITransform, sp,
 } from 'cc';
 import { AttackAnim, BATTLE, CharacterConfig } from './BattleConfig';
-import type { BuffDef, BuffInstance, BuffStats } from './BuffTypes';
+import type { BuffDef, BuffInstance, BuffStats, HitKind, HitPoint } from './BuffTypes';
 import type { SkillDef } from './SkillTypes';
 
 export enum FighterState {
@@ -30,6 +30,26 @@ export enum FighterState {
  *     任何主动前冲都会被读成「人物左右晃动」）。
  */
 export class Fighter {
+    /**
+     * 骨架里用来标记打击帧的事件名（瞬时判定，kind = instant）
+     *
+     * Spine 编辑器 → 骨架的 Events 列表里建一个同名事件，
+     * 再在动画时间轴的打击帧上插 key。一个动画放几个就对应配置里几段打击点。
+     */
+    private static readonly HIT_EVENT = 'hit';
+    /**
+     * 区间判定的起止事件（kind = sweep，射线扫射 / 激光 / 持续灼烧）
+     *
+     * 两个事件必须成对埋、`int` 参数填同一个段号：
+     * 代码据此得到「这段判定管哪一段时间」，扫射进度再由动作播放时间算出，
+     * 所以动作变速、暂停、打断时射线自动跟着走，不会与动画脱节。
+     * ★ 名字区分大小写，别写成 hitbegin / HitBegin。
+     */
+    private static readonly HIT_BEGIN_EVENT = 'hitBegin';
+    private static readonly HIT_END_EVENT = 'hitEnd';
+    /** 帧事件缺失的告警去重（同一角色同一动画只刷一次，否则会刷满控制台） */
+    private static readonly _eventWarned = new Set<string>();
+
     public readonly cfg: CharacterConfig;
     /** 角色根节点（用于位移 / 震屏 / 死亡倒下） */
     public readonly node: Node;
@@ -74,9 +94,42 @@ export class Fighter {
     private _endAt = -1;
     /** 各段命中的绝对时刻（秒），一个技能可以有多段 */
     private _hitAts: number[] = [];
+    /**
+     * 打击点的相对进度（0~1，相对动作起点）
+     *
+     * 单独存一份是因为「原速校正」会把逻辑时长抬到骨架原长，
+     * 此时需要按同一比例重算绝对时刻，否则打击会跑到动作的前面去。
+     */
+    private _hitRatios: number[] = [];
     private _hitIndex = 0;
+    /**
+     * 各段是否已经结算过
+     *
+     * instant 段靠它防重复；sweep 段不置位 —— 区间可以命中多个目标，
+     * 去重由战斗层的「本次区间内已命中集合」负责。
+     */
+    private _hitFired: boolean[] = [];
+    /** 各段的判定类型（instant / sweep），决定「漏事件时补不补」 */
+    private _hitKinds: HitKind[] = [];
+    /** sweep 区间：由 hitBegin / hitEnd 事件给出的绝对秒数，-1 = 还没收到 */
+    private _winBeginAt: number[] = [];
+    private _winEndAt: number[] = [];
+    /** sweep 区间的配置进度（0~1）；NaN = 该段时刻等帧事件 */
+    private _winBeginRatio: number[] = [];
+    private _winEndRatio: number[] = [];
     private _onHit: ((index: number) => void) | null = null;
     private _onEnd: (() => void) | null = null;
+
+    // ---- 帧事件打击点（hit.json 里时刻留空时启用） ----
+    /** 本次动作是否至少有一段时刻由 Spine 帧事件驱动（只影响日志与兜底口径） */
+    private _hitByEvent = false;
+    /**
+     * 是否允许事件计数
+     *
+     * 动画是 `_applyPending` 里才真正 setAnimation 的，在此之前 spine 还在播上一个动作：
+     * 那段窗口里收到的事件属于旧动作，算进来会让新动作的第一段提前触发。
+     */
+    private _eventArmed = false;
 
     // ---- 延迟应用（WASM 骨架可能尚未就绪） ----
     private _pendingName = '';
@@ -97,6 +150,15 @@ export class Fighter {
      * 动画才播到一半 —— 表现就是「技能没放完」。
      */
     private _speedScale = 1;
+
+    /**
+     * 当前动作的基础倍速（不含战斗倍速）：动画原长 / 目标演出时长
+     *
+     * 单独存一份是因为 `_computeTimeScale()` 读的是「待播」动作（_pendingName /
+     * _pendingTarget），一旦在切换动作的间隙里被调用（暂停恢复、中途改倍速），
+     * 算出来的就是这个动作的倍速乘到那个动作上 —— 表现为「恢复播放后速度突变」。
+     */
+    private _curBaseScale = 1;
 
     // ---- buff（技能打击点施加的效果，全部走这里） ----
     /** 身上的 buff 实例 */
@@ -188,12 +250,76 @@ export class Fighter {
 
         this._buildHeadBar();
 
+        // 帧事件监听：hit.json 的 at 整组留空的技能靠骨架里名为 hit 的事件给时刻。
+        // 引擎里是单个 listener 槽位，注册一次就对后续所有 setAnimation 生效，
+        // 不需要每次播放都重挂（重挂反而容易漏）。
+        this.spine.setEventListener((_entry, ev) => this._onSpineEvent(ev));
+
         this.spine.skeletonData = data;
         // premultipliedAlpha 在骨架就绪后由 _applyPending 设置，避免访问未初始化的实例
         this.playIdle();
     }
 
     // ---------------------------------------------------------------- 查询
+
+    /**
+     * 当前动作的演出进度 0~1（_timer / _endAt）
+     *
+     * 供 hitbox 关键帧轨迹插值用：诊断模式下按这个进度取当前框。
+     * 没有正在进行的动作时返回 0。
+     */
+    public get actionProgress (): number {
+        if (this._endAt <= 0) return 0;
+        return Math.max(0, Math.min(1, this._timer / this._endAt));
+    }
+
+    /**
+     * 当前动作还要演多久（秒，与 tick 同一个时间轴）
+     *
+     * 循环动作（idle / walk）与已结束的动作返回 0。
+     * 供「击杀后等对方把这一招演完」用：技能现在是骨架原速，2~4 秒很常见，
+     * 若按固定延迟收尾就会把动作拦腰截断。
+     */
+    public get actionRemain (): number {
+        if (this._endAt <= 0) return 0;
+        return Math.max(0, this._endAt - this._timer);
+    }
+
+    /**
+     * 当前动作已经播了多久（秒，与 tick 同一条时间轴）
+     *
+     * 扫射进度靠它算：进度 = (actionTime - window.begin) / (window.end - window.begin)。
+     * ★ 必须用动作时间而不是独立计时器 —— 这样变速、暂停、原速校正时，
+     *   射线前端自动跟着动画走，不会出现「动画停了射线还在扫」。
+     */
+    public get actionTime (): number {
+        return this._endAt > 0 ? this._timer : 0;
+    }
+
+    /**
+     * 取某一段 sweep 判定的时间区间（秒，相对动作起点）
+     *
+     * 来源优先级：
+     *   1. `hitBegin` / `hitEnd` 帧事件给出的真实时刻（推荐：跟着动画关键帧走，
+     *      美术改动作节奏时区间自动跟着变，策划不用重填表）
+     *   2. 配置里填的毫秒（骨架还没埋事件时的兜底）
+     * 两者都没有 → null，战斗层据此认为「这段区间不存在」，不结算。
+     */
+    public hitWindowOf (index: number): { begin: number; end: number } | null {
+        if (index < 0 || index >= this._hitKinds.length) return null;
+        if (this._hitKinds[index] !== 'sweep') return null;
+
+        const b = this._winBeginAt[index];
+        const e = this._winEndAt[index];
+        if (b >= 0 && e > b) return { begin: b, end: e };
+
+        const rb = this._winBeginRatio[index];
+        const re = this._winEndRatio[index];
+        if (this._endAt > 0 && Number.isFinite(rb) && Number.isFinite(re) && re > rb) {
+            return { begin: this._endAt * rb, end: this._endAt * re };
+        }
+        return null;
+    }
 
     public get alive (): boolean {
         return this.hp > 0;
@@ -286,6 +412,20 @@ export class Fighter {
         return this._walkTarget !== null;
     }
 
+    /**
+     * 当前移动方向：+1 向右 / -1 向左 / 0 没在走位
+     *
+     * 镜头前瞻用这个而不是 facing：攻击时 facing 被锁向目标，人却在后退，
+     * 拿 facing 当方向会让镜头往人背后推。
+     */
+    public get moveDir (): number {
+        if (this._walkTarget === null) return 0;
+        const d = this._walkTarget - this.x;
+        if (d > 0.5) return 1;
+        if (d < -0.5) return -1;
+        return 0;
+    }
+
     /** 到另一个单位的横向距离 */
     public distanceTo (other: Fighter): number {
         return Math.abs(this.x - other.x);
@@ -319,12 +459,24 @@ export class Fighter {
      *
      * 正在播放时立即重算 timeScale，这样中途切倍速也不会出现动作与逻辑错位。
      */
+    /**
+     * 标定暂停：把 Spine timeScale 归零让动画真正定格
+     *
+     * 只影响表现层；战斗逻辑由 BattleManager 同步停 tick。
+     * 恢复时按当前倍速重算，不留残留。
+     */
+    public setAnimPaused (paused: boolean): void {
+        if (!this.spine || !this.spine.isValid) return;
+        // 用「当前动作」的基础倍速恢复，不能用 _computeTimeScale()：它算的是待播动作
+        this.spine.timeScale = paused ? 0 : this._curBaseScale * this._speedScale;
+    }
+
     public setSpeedScale (k: number): void {
         const s = k > 0 ? k : 1;
         if (Math.abs(s - this._speedScale) < 0.001) return;
         this._speedScale = s;
         if (this.spine && this.spine.isValid) {
-            this.spine.timeScale = this._computeTimeScale() * this._speedScale;
+            this.spine.timeScale = this._curBaseScale * this._speedScale;
         }
     }
 
@@ -363,9 +515,7 @@ export class Fighter {
         if (!wasMoving) {
             this.state = FighterState.Move;
             this._endAt = -1;
-            this._hitAts.length = 0;
-            this._hitIndex = 0;
-            this._onHit = null;
+            this._clearHitState();
             this._onEnd = null;
             // run 缺失时退回待机，避免骨架里没有该动画导致黑屏
             this._queue(this.cfg.run || this.cfg.idle, true, 0);
@@ -416,10 +566,7 @@ export class Fighter {
         this._walkTarget = null;
         this._endAt = -1;
         this._timer = 0;
-        this._hitAts.length = 0;
-        this._hitIndex = 0;
-        this._onHit = null;
-        this._onEnd = null;
+        this._clearHitState();
         this._queue(this.cfg.idle, true, 0);
     }
 
@@ -469,7 +616,14 @@ export class Fighter {
         this._walkTarget = null;
         this.state = FighterState.Skill;
         const duration = def.duration > 0 ? def.duration : BATTLE.skillTargetTime;
-        this._runTimed(def.animation, duration, def.hits.map((h) => h.at), onHit, onEnd);
+        this._runTimed(
+            def.animation, duration,
+            def.hits.map((h) => h.at),
+            onHit, onEnd,
+            def.hitByEvent,
+            def.hits.map((h) => h.kind),
+            def.hits.map((h) => ({ begin: h.begin, end: h.end })),
+        );
         // 技能不做前冲位移：侧视角下"冲出去再退回来"会被读成「人物左右晃动」。
         // 实测 lunge=100 时峰值 50px（屏宽 750 的 6.7%），全表 36/39 个技能都配了值，
         // 自动放技能时几乎每秒荡一次；且 _startPush 会把 _pushOff 直接归零，
@@ -494,13 +648,15 @@ export class Fighter {
 
         const lock = BATTLE.hurtLockTime;
         if (this.cfg.hurt) {
-            this._runTimed(this.cfg.hurt, lock, [], null, () => this.playIdle());
+            // 受击动作按骨架原速播：anim.json 里各角色 hit 动画是 0.5 秒，
+            // 而 hurtLockTime 只有 0.32 秒 —— 传进去等于强行 1.56 倍速。
+            // 无受击动作的角色仍走下面的纯硬直分支。
+            const dur = this.cfg.hurtDuration > 0 ? this.cfg.hurtDuration : lock;
+            this._runTimed(this.cfg.hurt, dur, [], null, () => this.playIdle());
         } else {
             // 无受击动作的角色：保持当前姿态，仅给硬直
             this._timer = 0;
-            this._hitAts.length = 0;
-            this._hitIndex = 0;
-            this._onHit = null;
+            this._clearHitState();
             this._endAt = lock;
             this._onEnd = () => this.playIdle();
         }
@@ -511,9 +667,7 @@ export class Fighter {
         this.state = FighterState.Dead;
         this._walkTarget = null;
         this._endAt = -1;
-        this._hitAts.length = 0;
-        this._hitIndex = 0;
-        this._onHit = null;
+        this._clearHitState();
         this._onEnd = null;
         this.clearBuffs();
 
@@ -533,6 +687,30 @@ export class Fighter {
         tween(this._opacity)
             .delay(0.15)
             .to(0.5, { opacity: 60 })
+            .start();
+    }
+
+    /**
+     * 收尾淡出后销毁（换场时把上一场的敌人送走）
+     *
+     * die() 已经让尸体后仰躺平、整体压到 60 不透明度；换场若直接 destroy，
+     * 就是「啪」一下凭空消失 —— 和「倒地」这个演出接不上。
+     * 这里接着把它淡到 0 再销毁，观感是「倒下 → 淡掉」。
+     *
+     * @param duration 淡出时长（秒）；<= 0 表示立刻销毁
+     */
+    public fadeOutAndDestroy (duration = 0.35): void {
+        if (!this.node || !this.node.isValid || duration <= 0) {
+            this.destroy();
+            return;
+        }
+        // die() 里还有一条「淡到 60」的 tween 在跑，先掐掉，否则两条会互相拉扯
+        Tween.stopAllByTarget(this._opacity);
+        tween(this._opacity)
+            .to(duration, { opacity: 0 })
+            .call(() => {
+                if (this.node && this.node.isValid) this.destroy();
+            })
             .start();
     }
 
@@ -748,8 +926,19 @@ export class Fighter {
         this._timer += dt;
 
         // 逐段触发命中（多段技能会连续命中多次）
-        while (this._hitIndex < this._hitAts.length && this._timer >= this._hitAts[this._hitIndex]) {
+        // ★ 时刻为 NaN 的段不在这条时间轴上：要么等 Spine 帧事件填（instant），
+        //   要么是 sweep 段、由战斗层按判定区间独立驱动。跳过它们，
+        //   否则 NaN 的比较恒为 false，会把游标永久卡住、后面的段全都不触发。
+        while (this._hitIndex < this._hitAts.length) {
+            const due = this._hitAts[this._hitIndex];
+            if (!Number.isFinite(due)) {
+                this._hitIndex += 1;
+                continue;
+            }
+            if (this._timer < due) break;
             const idx = this._hitIndex++;
+            if (this._hitFired[idx]) continue;
+            this._hitFired[idx] = true;
             const cb = this._onHit;
             if (cb) cb(idx);
         }
@@ -757,10 +946,163 @@ export class Fighter {
         if (this._timer >= this._endAt) {
             this._endAt = -1;
             this._timer = 0;
+            // 帧事件模式：动作已结束但事件没来齐（骨架没加事件 / 事件比配置少 /
+            // 最后一段刚好落在 end 之后）。伤害不能丢，缺的段在这里补齐。
+            if (this._hitByEvent) this._flushMissingHits();
+            this._hitByEvent = false;
+            this._eventArmed = false;
             const cb = this._onEnd;
             this._onEnd = null;
             if (cb) cb();
         }
+    }
+
+    /**
+     * Spine 帧事件回调
+     *
+     * 引擎签名是 `(trackEntry, ev: sp.spine.Event | number)`（见 3.8.8 的 cc.d.ts），
+     * 数字分支是旧版本的事件类型枚举，拿不到事件名，直接忽略。
+     *
+     * 三类事件都从这里进：
+     *   hit       瞬时判定点 → 立即结算该段（kind = instant）
+     *   hitBegin  区间开始   → 记下时间，战斗层据此推进扫射进度
+     *   hitEnd    区间结束   → 记下结束时间
+     * 事件自带的 `int` 参数是段号（1 起），优先按它配对；没填时按触发顺序兜底。
+     */
+    private _onSpineEvent (ev: sp.spine.Event | number): void {
+        if (typeof ev === 'number' || !ev || !ev.data) return;
+        const name = ev.data.name;
+        const isHit = name === Fighter.HIT_EVENT;
+        const isBegin = name === Fighter.HIT_BEGIN_EVENT;
+        const isEnd = name === Fighter.HIT_END_EVENT;
+        if (!isHit && !isBegin && !isEnd) return;
+        // 动作已经被打断（走位 / 待机 / 死亡都只清回调、不重置 spine），
+        // 这段时间收到的事件属于上一个动作，算进来会让新动作提前触发
+        if (!this._eventArmed || this._endAt < 0) return;
+
+        const seg = this._segIndexByEvent(
+            ev,
+            isHit ? 'instant' : 'sweep',
+            isHit ? 'at' : (isBegin ? 'begin' : 'end'),
+        );
+        if (seg < 0) return;
+
+        if (isHit) {
+            if (this._hitKinds[seg] === 'sweep' || this._hitFired[seg]) return;
+            this._hitFired[seg] = true;
+            const cb = this._onHit;
+            if (cb) cb(seg);
+            return;
+        }
+
+        // 区间时刻只对 sweep 段有意义；记下来之后由 BattleManager.hitWindowOf 取用
+        if (this._hitKinds[seg] !== 'sweep') return;
+        if (isBegin) this._winBeginAt[seg] = this._timer;
+        else this._winEndAt[seg] = this._timer;
+    }
+
+    /**
+     * 事件 → 段号
+     *
+     * 优先用事件自带的 `int` 参数（美术在 Spine 里填的段号，1 起）：
+     * 这样即使时间顺序插错，也能对到正确的那一段。
+     * 没填时按「第一个还没确定的同类型段」兜底，保持按触发顺序配对的老行为。
+     */
+    private _segIndexByEvent (
+        ev: sp.spine.Event,
+        want: HitKind,
+        which: 'at' | 'begin' | 'end',
+    ): number {
+        const n = this._hitKinds.length;
+        const raw = (ev as any).intValue;
+        if (typeof raw === 'number' && raw >= 1 && raw <= n) {
+            const i = Math.floor(raw) - 1;
+            if (this._hitKinds[i] === want) return i;
+        }
+        for (let i = 0; i < n; i++) {
+            if (this._hitKinds[i] !== want) continue;
+            if (want === 'instant') {
+                // 配置里填了时刻的段走时间轴，事件不该抢它
+                if (Number.isFinite(this._hitAts[i])) continue;
+                if (!this._hitFired[i]) return i;
+            } else if (which === 'begin') {
+                if (this._winBeginAt[i] < 0) return i;
+            } else if (this._winBeginAt[i] >= 0 && this._winEndAt[i] < 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** 清空当前动作的全部命中状态（换动作 / 被打断 / 死亡时调用） */
+    private _clearHitState (): void {
+        this._hitAts.length = 0;
+        this._hitRatios.length = 0;
+        this._hitIndex = 0;
+        this._hitFired.length = 0;
+        this._hitKinds.length = 0;
+        this._winBeginAt.length = 0;
+        this._winEndAt.length = 0;
+        this._winBeginRatio.length = 0;
+        this._winEndRatio.length = 0;
+        this._hitByEvent = false;
+        // 动作已经换掉，spine 里可能还在播旧的那条：关掉事件闸门，
+        // 否则旧动作的 hitBegin 会写进新动作的区间表
+        this._eventArmed = false;
+        this._onHit = null;
+    }
+
+    /**
+     * 动作结束时的兜底
+     *
+     * instant 段没收到事件 → 补发（技能本来就该打这一下，伤害不能凭空消失）。
+     * sweep 段没收到事件 → **不补发**：区间从未开始，补一发等于凭空打中，
+     *   与「扫到才打谁」的语义直接冲突。只告警，让策划去查骨架。
+     */
+    private _flushMissingHits (): void {
+        const cb = this._onHit;
+        if (!cb) return;
+        const n = this._hitAts.length;
+        let missingInstant = 0;
+        let missingSweep = 0;
+        for (let i = 0; i < n; i++) {
+            if (this._hitFired[i]) continue;
+            if (this._hitKinds[i] === 'sweep') missingSweep += 1;
+            else missingInstant += 1;
+        }
+
+        if (missingSweep > 0) {
+            Fighter._warnEventMiss(this.cfg.id, this._pendingName, missingSweep, n, 'sweep');
+        }
+        if (missingInstant <= 0) return;
+        if (missingInstant > 1) {
+            Fighter._warnEventMiss(this.cfg.id, this._pendingName, missingInstant, n, 'instant');
+        }
+        for (let i = 0; i < n; i++) {
+            if (this._hitFired[i] || this._hitKinds[i] === 'sweep') continue;
+            this._hitFired[i] = true;
+            cb(i);
+        }
+    }
+
+    private static _warnEventMiss (
+        charId: string,
+        anim: string,
+        missing: number,
+        total: number,
+        kind: HitKind = 'instant',
+    ): void {
+        const key = `${charId}|${anim}|${missing}|${total}|${kind}`;
+        if (Fighter._eventWarned.has(key)) return;
+        Fighter._eventWarned.add(key);
+        console.warn(kind === 'sweep'
+            ? `[Fighter] ${charId} 的动画 "${anim}" 没收到 hitBegin/hitEnd：`
+              + `配置了 ${total} 段，其中 ${missing} 段是 sweep。这些段**不会结算**`
+              + '（判定区间从未开始，按「扫到才打」的语义不补发）。'
+              + '请在 Spine 里成对埋 hitBegin / hitEnd，int 参数填段号 1/2/3…'
+            : `[Fighter] ${charId} 的动画 "${anim}" 里 "${Fighter.HIT_EVENT}" 帧事件不够：`
+              + `配置了 ${total} 段，缺 ${missing} 段，已在动作结束时补发（会挤在末尾一起爆）。`
+              + '请在 Spine 编辑器里给这个动画补上 hit 事件并重新导出骨架');
     }
 
     public destroy (): void {
@@ -820,7 +1162,10 @@ export class Fighter {
 
     /**
      * @param targetDuration 目标演出时长；<=0 时按动画原速（用原时长计时）
-     * @param hitPoints 命中时机（0~1 相对进度）
+     * @param hitPoints 各段命中进度（0~1）；NaN = 该段时刻等 Spine 帧事件
+     * @param byEvent 是否至少有一段等帧事件（只影响日志与兜底口径）
+     * @param hitKinds 各段判定类型；缺省全部按 instant
+     * @param hitWindows 各段 sweep 区间（0~1 进度）；NaN = 等 hitBegin/hitEnd 事件
      */
     private _runTimed (
         name: string,
@@ -828,13 +1173,43 @@ export class Fighter {
         hitPoints: number[],
         onHit: ((index: number) => void) | null,
         onEnd: (() => void) | null,
+        byEvent = false,
+        hitKinds: HitKind[] = [],
+        hitWindows: Array<{ begin: number; end: number }> = [],
     ): void {
         const duration = targetDuration > 0 ? targetDuration : this._rawDuration(name);
         this._queue(name, false, duration);
         this._timer = 0;
         this._endAt = duration;
-        this._hitAts = hitPoints.map((p) => duration * Math.max(0.02, Math.min(0.98, p)));
+        // 没有命中回调就没有"段"的概念，退化成纯计时动作（受击硬直就属于这种）
+        this._hitByEvent = byEvent && !!onHit;
+        const n = hitPoints.length;
+        this._hitKinds = [];
+        this._winBeginRatio = [];
+        this._winEndRatio = [];
+        this._winBeginAt = [];
+        this._winEndAt = [];
+        this._hitFired = [];
+        for (let i = 0; i < n; i++) {
+            this._hitKinds.push(hitKinds[i] ?? 'instant');
+            const w = hitWindows[i];
+            this._winBeginRatio.push(w && Number.isFinite(w.begin) ? w.begin : Number.NaN);
+            this._winEndRatio.push(w && Number.isFinite(w.end) ? w.end : Number.NaN);
+            this._winBeginAt.push(-1);
+            this._winEndAt.push(-1);
+            this._hitFired.push(false);
+        }
+        // 进度可能带 NaN（等事件）：保留 NaN 语义，别被 clamp 抹成数字
+        this._hitRatios = hitPoints.map((p) => (
+            Number.isFinite(p) ? Math.max(0.02, Math.min(0.98, p)) : Number.NaN
+        ));
+        this._hitAts = this._hitRatios.map((r, i) => (
+            Number.isFinite(r) && this._hitKinds[i] !== 'sweep' ? duration * r : Number.NaN
+        ));
         this._hitIndex = 0;
+        // 新动作在 _applyPending 里真正下发前，不接受事件 —— 那段窗口里
+        // 收到的是上一个动作的残留，算进来会让新动作的第一段提前触发
+        this._eventArmed = false;
         this._onHit = onHit;
         this._onEnd = onEnd;
     }
@@ -858,13 +1233,35 @@ export class Fighter {
 
     /**
      * 用骨架内动画的真实时长换算出播放倍速，
-     * 让动画正好在目标时长内播完（普攻压缩、技能提速都靠它）。
+     * 让动画正好在目标时长内播完（需要提速时才 > 1，见 _syncNativeDuration）。
      */
     private _computeTimeScale (): number {
         if (this._pendingTarget <= 0) return 1;
         const raw = this._rawDuration(this._pendingName);
         if (raw <= 0.01) return 1;
         return Math.max(0.15, Math.min(6, raw / this._pendingTarget));
+    }
+
+    /**
+     * 原速校正：配置的演出时长比骨架原长短时，**不压缩动画**
+     *
+     * 之前普攻写死 0.65 秒、技能按 skill.json 的演出时长走，而骨架里的动作是
+     * 1.0~4.5 秒，于是 timeScale 被抬到 1.8~3.9 倍 —— 表现就是「x1 看着也比原动画快」。
+     *
+     * 这里把逻辑时长抬到骨架原长（timeScale 归 1），打击点按**同一比例**后移，
+     * 所以打击仍然落在同一个动作帧上，只是绝对时刻按拉伸比延后。
+     * 需要提速时把 battle 的 animNativeSpeed 设成 false（或按技能单独配时长）。
+     */
+    private _syncNativeDuration (): void {
+        if (!BATTLE.animNativeSpeed) return;
+        if (this._endAt < 0) return;                        // 循环动作（idle / walk）不参与
+        const raw = this._rawDuration(this._pendingName);
+        if (!(raw > 0.01) || raw <= this._endAt + 0.001) return;
+
+        this._endAt = raw;
+        // 同步到 _pendingTarget，_computeTimeScale 才会算出 1
+        this._pendingTarget = raw;
+        this._hitAts = this._hitRatios.map((r) => raw * r);
     }
 
     /**
@@ -904,8 +1301,13 @@ export class Fighter {
                     + '请检查 anim.json / skill.json 里的 anim 名字',
                 );
             }
-            this.spine.timeScale = this._computeTimeScale() * this._speedScale;
+            // 骨架就绪才能读到原长：先把逻辑时长抬到原长（不压缩动画），再算倍速
+            this._syncNativeDuration();
+            this._curBaseScale = this._computeTimeScale();
+            this.spine.timeScale = this._curBaseScale * this._speedScale;
             this.spine.setAnimation(0, this._pendingName, this._pendingLoop);
+            // 动画真的换过来了才开始收事件：在此之前 spine 还在播上一个动作
+            this._eventArmed = true;
         } catch (e) {
             console.warn(`[Fighter] 播放动画 "${this._pendingName}" 失败：`, e);
         }

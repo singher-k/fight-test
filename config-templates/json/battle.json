@@ -3,7 +3,7 @@
   "defaultEnemyId": "qiangbing",
   "characterScale": 5000,
   "groundOffsetY": 60,
-  "worldWidthScreens": 24000,
+  "worldWidthScreens": 2000000,
   "spawnDistance": 900,
   "aggroRatio": 8000,
   "camDeadZone": 90,
@@ -33,5 +33,7 @@
     30000
   ],
   "firstDelayMin": 350,
-  "firstDelayMax": 1000
+  "firstDelayMax": 1000,
+  "spawnScreens": 17000,
+  "spawnEdgeMargin": 200
 }

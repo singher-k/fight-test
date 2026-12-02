@@ -685,6 +685,27 @@ def check_hit(row, ctx, st, errors, warns):
             st['segs'][key] = row['__row']
 
     at = row.get('at')
+
+    # 打击时刻的来源必须整组统一：同一技能的 hit 行要么全填毫秒（静态时间轴），
+    # 要么全留空（由 Spine 骨架里名为 hit 的帧事件给时刻）。
+    # 混填不会崩：一部分段按毫秒、一部分段等事件，两条时间轴交错，
+    # 但运行时既不报错也看不出错，只有看到伤害时机诡异才会回过神来 —— 必须拦死。
+    mode = 'event' if at is None else 'ms'
+    prev = st['at_mode'].get((cid, slot))
+    if prev is None:
+        st['at_mode'][(cid, slot)] = (mode, row['__row'])
+        if mode == 'event':
+            st.setdefault('event_noted', set()).add((cid, slot))
+            warns.append(
+                f'{tag}：打击时刻走 Spine 帧事件 —— 骨架 {cid} 的这个动画里要有名为 hit 的事件，'
+                f'配了几段就按触发顺序结算几次；骨架里没有该事件时这个技能打不出伤害')
+    elif prev[0] != mode:
+        errors.append(
+            f'{tag}：打击时刻的来源与第 {prev[1]} 行不一致 —— '
+            f'本行{"留空（走帧事件）" if mode == "event" else "填了毫秒"}，'
+            f'第 {prev[1]} 行{"填了毫秒" if prev[0] == "ms" else "留空（走帧事件）"}。'
+            f'同一技能的打击点必须整组统一，混填会让两条时间轴交错')
+
     if at is not None:
         # at 是「距技能动画开始的毫秒数」，天然的上限就是本技能的演出时长。
         # 超出不会崩，只会被 clamp 到动画末尾 —— 多段全挤在同一时刻结算，
@@ -698,6 +719,17 @@ def check_hit(row, ctx, st, errors, warns):
             warns.append(
                 f'{tag}：at = {at}ms 超出本技能演出时长 {limit}ms，'
                 f'运行时会被钳到动画末尾（多段会挤在同一时刻结算）')
+
+        # 同帧两段：可能是故意的（多段技能收招时同帧双段），
+        # 也可能是复制上一行忘了改 at —— 后者表现为「莫名其妙一次掉两倍血」，
+        # 而导出和运行都不报错，所以在这里点一句让人自己确认。
+        seen_at = st.setdefault('at_seen', {}).setdefault((cid, slot), {})
+        if at in seen_at:
+            warns.append(
+                f'{tag}：打击时刻与第 {seen_at[at]} 行相同（都是 {at}ms），两段会在同一时刻一起结算；'
+                f'若本意是先后两下，多半是复制上一行忘了改 at')
+        else:
+            seen_at[at] = row['__row']
 
     used = []
     for i in range(1, MAX_HIT_EFFECTS + 1):
@@ -741,7 +773,7 @@ NEW_STATE = {
     'spine': lambda: {'ids': {}},
     'anim': lambda: {'kinds': {}},
     'skill': lambda: {'keys': {}},
-    'hit': lambda: {'segs': {}},
+    'hit': lambda: {'segs': {}, 'at_mode': {}},
 }
 
 

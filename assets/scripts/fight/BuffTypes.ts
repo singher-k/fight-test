@@ -151,12 +151,54 @@ export interface BuffInstance {
 }
 
 /** skill.json 里一个打击点 */
+/**
+ * 打击点的判定类型
+ *
+ *  instant  时刻固定：到点就打，与目标站在哪里无关（挥砍、踏地、瞬发爆炸）
+ *  sweep    区间推进：沿朝向推一条判定带，扫到谁才打谁 —— 命中时刻由几何相交决定
+ *           （射线扫射、激光、龙息）。同一个技能，敌人在哪命中就在哪；
+ *           敌人若在区间内跑出射程，就是真的打不到。
+ */
+export type HitKind = 'instant' | 'sweep';
+
+/**
+ * 同一目标在一次判定里的重复策略
+ *
+ *  once    每个目标只结算一次（射线、激光）——必须去重，
+ *          否则判定带每帧都在覆盖目标，会按帧数打出几十次
+ *  repeat  按 interval 节流反复结算（火焰喷射、毒雾）
+ */
+export type HitTargetPolicy = 'once' | 'repeat';
+
 export interface HitPoint {
     /**
      * 动作进度 0~1，换算成秒 = at × duration
      * （配置表 hit.json 里填整数毫秒，由 GameConfig 换算成这个比例）
+     *
+     * ★ NaN = 该段时刻等 Spine 帧事件提供；仅 kind=instant 使用
      */
     at: number;
+    /** 判定类型，见 HitKind */
+    kind: HitKind;
+    /**
+     * sweep 区间起点 / 终点（动作进度 0~1）
+     *
+     * ★ NaN = 等 Spine 的 hitBegin / hitEnd 帧事件提供。
+     *   两者都有值且 end > begin 时区间才成立。
+     */
+    begin: number;
+    end: number;
+    /**
+     * sweep 判定带最远距离（设计像素；0 = 沿用技能射程）
+     * ★ 必须与美术画的射线实际长度一致
+     */
+    length: number;
+    /** sweep 判定容差（设计像素；0 = 用 DEFAULTS.hitWidth） */
+    width: number;
+    /** 重复策略，见 HitTargetPolicy */
+    targetPolicy: HitTargetPolicy;
+    /** repeat 的最小重复间隔（秒）；once 忽略 */
+    interval: number;
     /** 这一段打出去的所有效果 */
     effects: BuffRef[];
     /** 这一段命中的震屏强度（0 = 不震） */

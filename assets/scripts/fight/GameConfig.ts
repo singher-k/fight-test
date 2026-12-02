@@ -3,7 +3,10 @@ import { BATTLE, BUFFS, CHARACTERS, CharacterConfig } from './BattleConfig';
 import {
     AnimRow, BuffRow, CharacterRow, HitRow, SkillRow, SpineRow,
 } from './ConfigTypes';
-import { BUFFTYPE, BuffDef, BuffRef, BuffStackMode, BuffValueType, HitPoint } from './BuffTypes';
+import {
+    BUFFTYPE, BuffDef, BuffRef, BuffStackMode, BuffValueType, HitKind, HitPoint,
+    HitTargetPolicy,
+} from './BuffTypes';
 import { AnimRef, SkillDef } from './SkillTypes';
 import { SpineLoader } from './SpineLoader';
 
@@ -76,7 +79,7 @@ function wfArray (v: unknown): number[] {
  * ★ 只剩「比例 / 倍数」了——时间类键全部搬到 BATTLE_MS_KEYS。
  */
 const BATTLE_WF_KEYS = new Set<string>([
-    'characterScale', 'worldWidthScreens', 'aggroRatio',
+    'characterScale', 'worldWidthScreens', 'aggroRatio', 'spawnScreens',
     'hitProgress', 'critMul', 'defenseFactor',
 ]);
 
@@ -584,7 +587,10 @@ export class GameConfig {
             // 演出时长（秒）；0 = 按动画原速，此时打击点的毫秒数要按 Fighters 的同一条兜底换算
             const durationSec = Math.max(0, ms(r.duration, 0));
             const hitSeconds = durationSec > 0 ? durationSec : BATTLE.skillTargetTime;
-            const hits = GameConfig._toHits(r, charId, name, hitMap.get(`${charId}#${r.slot}`), hitSeconds);
+            const parsed = GameConfig._toHits(
+                r, charId, name, hitMap.get(`${charId}#${r.slot}`), hitSeconds,
+            );
+            const hits = parsed.hits;
 
             // 按钮文案只需要知道「这是治疗技能还是伤害技能」
             const isHeal = hits.some((h) => h.effects.some((e) => {
@@ -603,6 +609,7 @@ export class GameConfig {
                 animation: r.anim,
                 duration: durationSec,
                 hits,
+                hitByEvent: parsed.byEvent,
                 energyCost: clamp(num(r.energyCost, 40), 0, 100),
                 cooldown: Math.max(0, ms(r.cooldown, 4000)),
                 lunge: num(r.lunge, 60),
@@ -634,7 +641,7 @@ export class GameConfig {
         skillName: string,
         flat: HitRow[] | undefined,
         durationSec: number,
-    ): HitPoint[] {
+    ): { hits: HitPoint[]; byEvent: boolean } {
         if (flat && flat.length > 0) {
             return GameConfig._hitsFromFlat(flat, charId, skillName, durationSec);
         }
@@ -642,7 +649,21 @@ export class GameConfig {
         GameConfig._warnings.push(
             `技能 ${charId}·${skillName} 在 hit.json 里没有打击点（slot=${r.slot}），已用默认单段伤害`,
         );
-        return [{ at: 0.45, effects: [{ buff: 'dmg', value: NaN, chance: 1, stacks: 1 }], shake: 0 }];
+        return {
+            hits: [{
+                at: 0.45,
+                kind: 'instant',
+                begin: Number.NaN,
+                end: Number.NaN,
+                length: 0,
+                width: 0,
+                targetPolicy: 'once',
+                interval: 0,
+                effects: [{ buff: 'dmg', value: NaN, chance: 1, stacks: 1 }],
+                shake: 0,
+            }],
+            byEvent: false,
+        };
     }
 
     /**
@@ -657,7 +678,7 @@ export class GameConfig {
      */
     private static _hitsFromFlat (
         rows: HitRow[], charId: string, skillName: string, durationSec: number,
-    ): HitPoint[] {
+    ): { hits: HitPoint[]; byEvent: boolean } {
         const hits: HitPoint[] = [];
         /** 已用过的段号：命中重复说明同一时刻会结算两次（静默双倍伤害） */
         const segSeen = new Set<number>();
@@ -666,9 +687,51 @@ export class GameConfig {
         /** 排打击点用得上的安全时长（秒），避免 durationSec = 0 时除出 Infinity */
         const spanSec = Math.max(0.001, durationSec);
 
+        // 判定类型与重复策略：空 / 写错都按最保守的默认值走，
+        // 不因为一格错字让整条技能失效
+        const kindOf = (r: HitRow): HitKind =>
+            (str(r.kind, '').trim().toLowerCase() === 'sweep' ? 'sweep' : 'instant');
+        const policyOf = (r: HitRow): HitTargetPolicy =>
+            (str(r.targetPolicy, '').trim().toLowerCase() === 'repeat' ? 'repeat' : 'once');
+
+        // 该段是否「时刻等 Spine 帧事件」：
+        //   instant 看 at 有没有填；sweep 看 begin/end 有没有成对填
+        const segmentByEvent = (r: HitRow): boolean => {
+            if (kindOf(r) === 'sweep') {
+                const hasB = r.begin !== undefined && r.begin !== null;
+                const hasE = r.end !== undefined && r.end !== null;
+                return !(hasB && hasE);
+            }
+            return r.at === undefined || r.at === null;
+        };
+
+        const byEvent = rows.every(segmentByEvent);
+        // 混填只在「同类段」之间有风险：instant 按 at 排、sweep 按 begin 排，两条轴互不干扰；
+        // 但同一类里一半填一半空，留空的段会被排到末尾，段号顺序就未必等于事件顺序
+        for (const k of ['instant', 'sweep'] as const) {
+            const group = rows.filter((r) => kindOf(r) === k);
+            if (group.length === 0) continue;
+            const blanks = group.filter(segmentByEvent).length;
+            if (blanks > 0 && blanks < group.length) {
+                GameConfig._warnings.push(
+                    `hit.json ${charId}·${skillName} 的 ${k} 段里 ${blanks}/${group.length} 段留空等帧事件、`
+                    + '其余填了毫秒；留空的段会被排到末尾，段号顺序可能与事件顺序不一致。'
+                    + '建议同类段统一成「全填」或「全空」',
+                );
+            }
+        }
+
+        // 排序键取「该段的代表时刻」：instant 用 at、sweep 用 begin。
+        // 等事件的段（代表时刻为空）排到最后并按段号稳定 —— 全事件技能的顺序
+        // 因此等于 row.hit 的顺序，与骨架里事件的触发顺序一一对应。
+        const sortTime = (r: HitRow): number => {
+            const v = kindOf(r) === 'sweep' ? r.begin : r.at;
+            return (v === undefined || v === null) ? Number.POSITIVE_INFINITY : ms(v, 0);
+        };
         const sorted = rows.slice().sort((a, b) => {
-            const d = ms(a.at, 0) - ms(b.at, 0);
-            return d !== 0 ? d : num(a.hit, 0) - num(b.hit, 0);
+            const d = sortTime(a) - sortTime(b);
+            if (d !== 0 && Number.isFinite(d)) return d;
+            return num(a.hit, 0) - num(b.hit, 0);
         });
 
         for (const row of sorted) {
@@ -683,9 +746,48 @@ export class GameConfig {
             } else {
                 segSeen.add(seg);
             }
-            const atSec = ms(row.at, 0);
-            if (atSec < 0 || atSec > durationSec) overflow += 1;
-            const at = clamp(atSec / spanSec, 0.02, 0.98);
+            const kind = kindOf(row);
+            const rowByEvent = segmentByEvent(row);
+
+            // ---- 时刻 ----
+            // NaN 是「等帧事件」的显式标记：Fighter 见到 NaN 就不按时间轴触发，
+            // 改由 hit / hitBegin / hitEnd 事件把真实时刻填进来（见 Fighter.hitWindowOf）
+            let at = Number.NaN;
+            let begin = Number.NaN;
+            let end = Number.NaN;
+
+            if (kind === 'instant') {
+                if (!rowByEvent) {
+                    const atSec = ms(row.at, 0);
+                    if (atSec < 0 || atSec > durationSec) overflow += 1;
+                    at = clamp(atSec / spanSec, 0.02, 0.98);
+                }
+            } else {
+                const hasB = row.begin !== undefined && row.begin !== null;
+                const hasE = row.end !== undefined && row.end !== null;
+                if (hasB !== hasE) {
+                    // 只填一端等于区间不完整：宁可整段等事件，也不要猜一个半截区间
+                    GameConfig._warnings.push(
+                        `hit.json ${charId}·${skillName} 第 ${seg} 段是 sweep，但 begin/end 只填了一个，`
+                        + '已按「整段等帧事件」处理；要么两个都填，要么两个都留空',
+                    );
+                } else if (hasB && hasE) {
+                    const bSec = ms(row.begin, 0);
+                    const eSec = ms(row.end, 0);
+                    if (bSec < 0 || bSec > durationSec) overflow += 1;
+                    if (eSec < 0 || eSec > durationSec) overflow += 1;
+                    begin = clamp(bSec / spanSec, 0.01, 0.97);
+                    end = clamp(eSec / spanSec, 0.02, 0.98);
+                    if (end <= begin) {
+                        GameConfig._warnings.push(
+                            `hit.json ${charId}·${skillName} 第 ${seg} 段的 end(${eSec}ms) `
+                            + `不大于 begin(${bSec}ms)，区间长度会变成 0、射线一帧扫完；`
+                            + '已把 end 推到 begin 之后 2% 处，请核对配置',
+                        );
+                        end = Math.min(0.98, begin + 0.02);
+                    }
+                }
+            }
             const effects: BuffRef[] = [];
             /** 真正填了内容的格号，用来检查「是否从 e1 开始连续填」 */
             const used: number[] = [];
@@ -725,7 +827,29 @@ export class GameConfig {
             if (effects.length === 0) {
                 GameConfig._warnings.push(`hit.json ${charId}·${skillName} 第 ${seg} 段没有任何有效效果`);
             }
-            hits.push({ at, effects, shake: Math.max(0, wf(row.shake, 0)) });
+            // 区间短到几乎没意义时提醒一句：射线类技能通常要 0.3 秒以上才有「扫」的观感
+            if (kind === 'sweep' && !rowByEvent
+                && Number.isFinite(begin) && Number.isFinite(end)
+                && (end - begin) * spanSec < 0.05) {
+                GameConfig._warnings.push(
+                    `hit.json ${charId}·${skillName} 第 ${seg} 段的判定区间只有 `
+                    + `${Math.round((end - begin) * spanSec * MS_SCALE)}ms，几乎一帧扫完；`
+                    + '射线类技能的区间通常应该有 0.3 秒以上',
+                );
+            }
+
+            hits.push({
+                at,
+                kind,
+                begin,
+                end,
+                length: Math.max(0, num(row.length, 0)),
+                width: Math.max(0, num(row.width, 0)),
+                targetPolicy: policyOf(row),
+                interval: Math.max(0, ms(row.interval, 0)),
+                effects,
+                shake: Math.max(0, wf(row.shake, 0)),
+            });
         }
 
         if (overflow > 0) {
@@ -736,7 +860,7 @@ export class GameConfig {
             );
         }
 
-        return hits;
+        return { hits, byEvent };
     }
 
     /**

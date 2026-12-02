@@ -55,6 +55,8 @@ gen-templates.py（JSON → xlsx + ConfigTypes.ts）与 export-config.py（xlsx 
 # ---------------------------------------------------------------------
 TYPE_ALIASES = [
     ('AnimKind', "'idle' | 'run' | 'hurt' | 'attack'", 'anim.json 的动画类别'),
+    ('HitKind', "'instant' | 'sweep'", '打击点的判定类型'),
+    ('HitTargetPolicy', "'once' | 'repeat'", '同一目标在一次判定里的重复策略'),
 ]
 
 
@@ -141,7 +143,7 @@ TABLES = {
             ('anim', 'string', '动画名', True,
              'Spine 动画名；空字符串表示该角色没有这个动作', EMPTY_OK),
             ('duration', MS, '原始时长(毫秒)', True,
-             '毫秒：1500 = 1.5 秒。骨架内原始时长，用于算播放倍速'),
+             '毫秒：1500 = 1.5 秒。骨架内原始时长；普攻按它播，x1 即原速'),
             ('order', 'int', '轮换顺序', False,
              '仅 attack 有意义：普攻动作池的轮换顺序，升序；缺省按行号'),
         ],
@@ -196,7 +198,9 @@ TABLES = {
             ('short', 'string', '按钮短名', False, '缺省取 name 前 2 字'),
             ('anim', 'string', '动画名', True, '留空则整行被跳过，技能不会出现'),
             ('duration', MS, '演出时长(毫秒)', False,
-             '毫秒：1500 = 1.5 秒。决定播放倍速；0 / 缺省按动画原速'),
+             '毫秒：1500 = 1.5 秒。只能把动作「撑长」（填得比骨架原长大 = 变慢）；'
+             '填得比原长小不会加速，运行时会抬回原长（battle.animNativeSpeed）。'
+             '0 / 缺省按动画原速；改它必须同步等比缩放 hit 表的 at'),
             ('energyCost', 'int', '能量消耗', False, '0~100'),
             ('cooldown', MS, '冷却时长(毫秒)', False,
              '毫秒：2500 = 2.5 秒。从动作播完开始计时（不是按下按钮开始）'),
@@ -215,10 +219,34 @@ TABLES = {
             ('slot', 'int', '技能槽位', True, '外键：skill.json 同角色的 slot'),
             ('hit', 'int', '段序号', False,
              '1 起，缺省按行序自动编号。同一 charId + slot 下不能重复'),
-            ('at', MS, '打击时刻(毫秒)', True,
-             '毫秒：距技能动画开始的时刻，765 = 0.765 秒。'
-             '上限是该技能的演出时长（skill.duration；填 0 时按 battle.skillTargetTime），'
-             '超出会被钳到动画末尾'),
+            ('kind', 'HitKind', '判定类型', False,
+             'instant（缺省）= 时刻固定，到点就打，与目标位置无关；'
+             'sweep = 区间内沿朝向推进的判定带，扫到谁才打谁，命中时刻由几何决定。'
+             '★ sweep 必须成对填 begin/end，且骨架里要埋 hitBegin/hitEnd'),
+            ('at', MS, '打击时刻(毫秒)', False,
+             '【kind=instant 用】留空 = 由 Spine 骨架里名为 hit 的帧事件决定时刻（推荐：打击帧跟着动画走，'
+             '不用对着动画数毫秒）。填了就按静态毫秒算：765 = 0.765 秒，'
+             '上限是本技能演出时长（skill.duration；填 0 时按 battle.skillTargetTime），'
+             '超出会被钳到动画末尾。★ 同一技能的打击点必须整组统一，不能一半空一半填'),
+            ('begin', MS, '判定开始(毫秒)', False,
+             '【kind=sweep 用】区间起点。留空 = 由骨架里的 hitBegin 帧事件决定（推荐）；'
+             '填了只在骨架缺事件时兜底，此时会打一条告警'),
+            ('end', MS, '判定结束(毫秒)', False,
+             '【kind=sweep 用】区间终点，必须大于 begin。留空 = 由 hitEnd 帧事件决定（推荐）。'
+             '射线扫完全程的时刻就是这个区间走完的时刻'),
+            ('length', 'int', '判定距离(px)', False,
+             '【kind=sweep 用】判定带最远能扫到多远（720 基准像素）。'
+             '0 / 缺省 = 沿用技能射程（skill.range，没填则用角色 attackRange）。'
+             '★ 必须和美术画的射线实际长度一致，否则会「光扫过敌人却不掉血」或「凭空掉血」'),
+            ('width', 'int', '判定容差(px)', False,
+             '【kind=sweep 用】目标中心超出判定带边缘多少像素内仍算命中。'
+             '0 / 缺省 = 80（约一个身位）。调小更「挑」、调大更容易糊到'),
+            ('targetPolicy', 'HitTargetPolicy', '重复策略', False,
+             'once（缺省）= 一次判定里每个目标只结算一次，适合射线、激光；'
+             'repeat = 按 interval 节流反复结算，适合火焰喷射、毒雾这类持续伤害'),
+            ('interval', MS, '重复间隔(毫秒)', False,
+             '【targetPolicy=repeat 用】同一目标两次结算的最小间隔，如 200 = 每秒 5 跳。'
+             'once 模式忽略此列'),
             ('shake', WF, '震屏强度(万分比)', False,
              '万分比：6000 = 6。这一段命中的震屏，0 / 缺省 = 不震'),
             ('e1', 'string', '效果1', False,
@@ -244,9 +272,11 @@ KV_TABLES = {
             ('defaultEnemyId', 'string', '默认敌方', '开战时默认对手的角色 id'),
             ('characterScale', WF, '角色缩放(万分比)', '万分比：5000 = 0.5。Spine 整体缩放'),
             ('groundOffsetY', 'int', '地面偏移', '地面线相对屏幕中心的 Y 偏移（整数像素）'),
-            ('worldWidthScreens', WF, '战场宽度(万分比)', '万分比：24000 = 2.4 屏'),
-            ('spawnDistance', 'int', '初始间距', '双方开场时的中心距（整数像素）'),
-            ('aggroRatio', WF, '索敌距离比(万分比)', '万分比：8000 = 0.8。进入追击的距离 = 射程 × 系数'),
+            ('worldWidthScreens', WF, '战场宽度(万分比)', '万分比：2000000 = 200 屏。只作逻辑安全网（钳位/刷怪兜底），地面与刻度跟着镜头铺满，任何取值都不会看到边界墙；调小到 2~3 屏也不会露馅'),
+            ('spawnScreens', WF, '刷新距离(万分比,屏半宽)', '万分比：17000 = 1.7 屏半宽。敌人刷在可视区外多远；调大更远、调小更近（有屏外兜底）'),
+            ('spawnEdgeMargin', 'int', '刷新屏外边距', '刷新点超出可视边缘的最小留白（整数像素，已含角色半宽）'),
+            ('spawnDistance', 'int', '初始间距兜底', '双方开场时的中心距下限（整数像素）。实际距离由上一行按屏宽决定'),
+            ('aggroRatio', WF, '索敌距离比(万分比)', '万分比：8000 = 0.8。进入追击的距离 = 实际刷新距离 × 系数'),
             ('camDeadZone', 'int', '镜头死区', '角色在中央该范围内移动时镜头不跟随（整数像素）'),
             ('approachTime', MS, '接敌耗时(毫秒)', '毫秒：2500 = 2.5 秒'),
             ('loopNextDelay', MS, '下一轮间隔(毫秒)', '毫秒：1000 = 1 秒。一轮打完到下一轮开始的间隔'),

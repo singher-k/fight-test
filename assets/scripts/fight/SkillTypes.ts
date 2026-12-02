@@ -49,6 +49,16 @@ export interface SkillDef {
      */
     hits: HitPoint[];
 
+    /**
+     * ★ 打击时刻是否由 Spine 帧事件驱动
+     *
+     * true  = hit.json 里本技能的 at 列整组留空，Fighter 监听骨架里名为 "hit" 的
+     *         帧事件，按触发顺序对应 hits[0..n]；此时 hits[i].at 只是等距占位值，
+     *         不参与排帧。
+     * false = 走静态毫秒时间轴，hits[i].at 是真实进度。
+     */
+    hitByEvent: boolean;
+
     /** 释放消耗的能量 */
     energyCost: number;
     /** 冷却秒数 */
