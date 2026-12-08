@@ -99,7 +99,7 @@ export interface CharacterConfig {
  *   但配置表里存的是整数，由 GameConfig._parseBattle 按两张白名单还原后才覆盖到这里：
  *     · BATTLE_WF_KEYS  比例 / 倍数 → 万分比，÷10000（5000 → 0.5）
  *     · BATTLE_MS_KEYS  时间     → 整数毫秒，÷1000（1450 → 1.45 秒）
- *   哪些键属于哪一类：见 config-templates/schema.py 里类型标 wf / ms 的键。
+ *   哪些键属于哪一类：见 config-templates/script/schema.py 里类型标 wf / ms 的键。
  */
 export const BATTLE = {
     // ---- 开局阵容 ----

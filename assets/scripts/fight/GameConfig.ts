@@ -41,7 +41,7 @@ function num (v: unknown, fallback: number): number {
  *
  * ★ 时间**不用**这个，用下面的 ms()：时间写成万分比会出现「17000 到底是 1.7 秒
  *   还是 17000 毫秒」的歧义，已经踩过一次。
- * ★ 哪些字段是万分比：见 config-templates/schema.py 里标成 WF 的字段。
+ * ★ 哪些字段是万分比：见 config-templates/script/schema.py 里标成 WF 的字段。
  *   清单与这里必须一一对应，由 gen-templates.py 的自检比对（漏一处报错）。
  * ★ 第一参数按「小数」的默认值传（fallback 是 0.35 而不是 3500）。
  */
@@ -56,7 +56,7 @@ function wf (v: unknown, fallback: number): number {
  * 配置表里凡是**时间**（duration / cooldown / tick / 打击时刻 at / 硬直……）
  * 都以整数毫秒存放，在这里一次性还原成秒。业务代码拿到的永远是秒。
  *
- * ★ 哪些字段是毫秒：见 config-templates/schema.py 里标成 MS 的字段。
+ * ★ 哪些字段是毫秒：见 config-templates/script/schema.py 里标成 MS 的字段。
  *   清单与这里必须一一对应，由 gen-templates.py 的自检比对（漏一处报错）。
  * ★ 第一参数按「毫秒」的默认值传（fallback 是 1700 而不是 1.7）。
  */
@@ -72,9 +72,32 @@ function wfArray (v: unknown): number[] {
 }
 
 /**
+ * 键值对数组 → 普通对象。
+ *
+ * 配表里 `{k:string,v:int}` 类型的格子（如 buff.stats 的 `atk:3000,moveSpeed:-4000`）
+ * 导出成 `[{ k: 'atk', v: 3000 }, …]`，运行时按名字取值更顺手（stats.atk）。
+ * k 重复时后者覆盖前者 —— 导出工具会对此打告警。
+ *
+ * ★ 同时兼容老格式（对象 `{ "atk": 3000 }`）：老 buff.json 没重新导入时
+ *   属性增减不会静默失效，免得排查半天。
+ */
+function pairsToMap (v: unknown): Record<string, number> {
+    const out: Record<string, number> = {};
+    if (Array.isArray(v)) {
+        for (const p of v) {
+            if (!p || p.k == null) continue;
+            out[String(p.k)] = num(p.v, 0);
+        }
+    } else if (v && typeof v === 'object') {
+        for (const k of Object.keys(v as object)) out[k] = num((v as any)[k], 0);
+    }
+    return out;
+}
+
+/**
  * battle.json 里按万分比存放的数字键（其余数字键按原值直读）
  *
- * ★ 必须与 config-templates/schema.py 里 battle 的 WF 键一一对应，
+ * ★ 必须与 config-templates/script/schema.py 里 battle 的 WF 键一一对应，
  *   由 gen-templates.py 的自检比对，漏一个会报错。
  * ★ 只剩「比例 / 倍数」了——时间类键全部搬到 BATTLE_MS_KEYS。
  */
@@ -86,7 +109,7 @@ const BATTLE_WF_KEYS = new Set<string>([
 /**
  * battle.json 里按毫秒存放的数字键（读入即 /1000 成秒）
  *
- * ★ 必须与 config-templates/schema.py 里 battle 的 MS 键一一对应。
+ * ★ 必须与 config-templates/script/schema.py 里 battle 的 MS 键一一对应。
  */
 const BATTLE_MS_KEYS = new Set<string>([
     'approachTime', 'attackInterval', 'attackTargetTime', 'skillTargetTime',
@@ -293,7 +316,8 @@ export class GameConfig {
             if (!r || !r.id) { GameConfig._warnings.push(`buff.json 第 ${i + 1} 行没有 id，已跳过`); return; }
             if (BUFFS.has(r.id)) { GameConfig._warnings.push(`buff.json 的 id "${r.id}" 重复，取第一行`); return; }
 
-            const s = r.stats ?? {};
+            // stats 配的是 `atk:3000,def:-2000` 这种键值对，导出成 [{k,v}] 数组
+            const s = pairsToMap(r.stats);
             const def: BuffDef = {
                 id: r.id,
                 name: str(r.name, r.id),

@@ -29,7 +29,7 @@ chcp 65001 >nul
 :run
 echo.
 echo Using: %PYEXE% %PYARG%
-"%PYEXE%" %PYARG% "%~dp0gen-templates.py" %*
+"%PYEXE%" %PYARG% "%~dp0script\gen-templates.py" %*
 set "RC=%errorlevel%"
 
 echo.

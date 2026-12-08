@@ -66,9 +66,12 @@
       "buffType": "debuff",
       "target": "enemy",
       "duration": 2500,
-      "stats": {
-        "moveSpeed": -4000
-      },
+      "stats": [
+        {
+          "k": "moveSpeed",
+          "v": -4000
+        }
+      ],
       "stackMax": 2,
       "stackMode": "refresh",
       "color": "#7fd4ff"
@@ -79,9 +82,12 @@
       "buffType": "debuff",
       "target": "enemy",
       "duration": 4000,
-      "stats": {
-        "def": -3500
-      },
+      "stats": [
+        {
+          "k": "def",
+          "v": -3500
+        }
+      ],
       "stackMax": 2,
       "stackMode": "refresh",
       "color": "#ffd166"
@@ -92,9 +98,12 @@
       "buffType": "buff",
       "target": "self",
       "duration": 5000,
-      "stats": {
-        "atk": 3000
-      },
+      "stats": [
+        {
+          "k": "atk",
+          "v": 3000
+        }
+      ],
       "color": "#ffd166"
     },
     {
@@ -103,9 +112,12 @@
       "buffType": "buff",
       "target": "self",
       "duration": 5000,
-      "stats": {
-        "def": 4000
-      },
+      "stats": [
+        {
+          "k": "def",
+          "v": 4000
+        }
+      ],
       "color": "#8fb3ff"
     },
     {

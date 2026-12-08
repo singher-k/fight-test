@@ -31,15 +31,16 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TPL_DIR = os.path.join(ROOT, 'config-templates')
+SCRIPT_DIR = os.path.join(TPL_DIR, 'script')   # schema.py 等 py 脚本都住这里
 SRC_DEFAULT = os.path.join(TPL_DIR, 'json')
 DST_DEFAULT = os.path.join(ROOT, 'assets', 'resources', 'config')
 BACKUP_ROOT = os.path.join(ROOT, 'tools', '.backup')
 
-sys.path.insert(0, TPL_DIR)
+sys.path.insert(0, SCRIPT_DIR)
 try:
     import schema  # noqa: E402  表清单/字段名唯一来源
 except Exception as e:  # pragma: no cover
-    print(f'✖ 无法读取 config-templates/schema.py：{e}')
+    print(f'✖ 无法读取 config-templates/script/schema.py：{e}')
     sys.exit(1)
 
 ROW_TABLES = schema.row_tables()   # character / spine / anim / buff / skill / hit

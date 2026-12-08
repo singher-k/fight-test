@@ -62,14 +62,17 @@ for (const t of ['test-panel.js', 'test-logic.js', 'test-cam-speed.js', 'test-sp
 console.log(failed === 0 ? '' : `\n${failed} 个测试文件失败`);
 
 step('5/5 配表工具自测（python）');
-try {
-    const out = execFileSync('python', [path.join(HERE, 'test-spine-events.py')], { encoding: 'utf8' });
-    const tail = out.trim().split('\n').filter((l) => l.includes('PASS /'));
-    console.log(`  test-spine-events.py  ${tail.join(' ') || '（未输出汇总）'}`);
-} catch (e) {
-    failed += 1;
-    console.log('  test-spine-events.py  失败');
-    console.log((e.stdout || '').split('\n').filter((l) => l.includes('✗') || l.includes('PASS /')).join('\n'));
+for (const t of ['test-spine-events.py', 'test-hit-import.py', 'test-enum.py']) {
+    try {
+        const out = execFileSync('python', [path.join(HERE, t)], { encoding: 'utf8' });
+        const tail = out.trim().split('\n')
+            .filter((l) => l.includes('PASS /') || l.includes('全部通过') || l.includes('条失败'));
+        console.log(`  ${t.padEnd(24)} ${tail.join(' ') || '（未输出汇总）'}`);
+    } catch (e) {
+        failed += 1;
+        console.log(`  ${t.padEnd(24)} 失败`);
+        console.log((e.stdout || '').split('\n').filter((l) => l.includes('✗') || l.includes('条失败')).join('\n'));
+    }
 }
 
 console.log(failed === 0 ? '\n全部通过' : `\n${failed} 个测试文件失败`);

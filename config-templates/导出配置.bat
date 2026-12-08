@@ -28,7 +28,7 @@ exit /b 1
 chcp 65001 >nul
 
 :run
-rem Double click = export.  Preview only, no write:  export-config.bat --preview
+rem Double click = export.  Preview only, no write:  this bat with --preview
 rem --preview is a real option in export-config.py, so extra args like
 rem "--only hit" survive regardless of where it sits.
 set "ARGS=--write %*"
@@ -36,7 +36,7 @@ if /i "%~1"=="--preview" set "ARGS=%*"
 
 echo.
 echo Using: %PYEXE% %PYARG%
-"%PYEXE%" %PYARG% "%~dp0export-config.py" %ARGS%
+"%PYEXE%" %PYARG% "%~dp0script\export-config.py" %ARGS%
 set "RC=%errorlevel%"
 
 echo.

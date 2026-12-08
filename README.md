@@ -27,6 +27,10 @@ assets/resources/config/*.json（运行时只读这个）
 三个 bat 都会自己找 Python 3、缺 `openpyxl` 自动装、出错停住不关窗口。
 想只看差异不写盘：`导出配置.bat --preview`、`导入客户端.bat --check`。
 
+> **py 脚本都在 `config-templates/script/`**：`schema.py`（列定义唯一来源）、
+> `gen-templates.py`（建模板 + 生成 `ConfigTypes.ts`）、`export-config.py`（导 JSON）。
+> 上面那两个 bat 只是双击入口，脚本换目录不影响你双击。
+
 > **环境要求：Python 3**（3.8+）。注意系统装过 Python 2.7 也不会串——bat 会逐个试
 > `python` / `py -3` / `python3` / 常见安装目录，**只认 3.x**，因为 Python 2 的 pip 在
 > UTF-8 控制台下会崩（`unknown encoding: cp65001`）。窗口第一行 `Using: ...` 打印的就是
@@ -44,6 +48,11 @@ assets/resources/config/*.json（运行时只读这个）
 
 每张 xlsx 的第二个 sheet「配置规则」写了字段含义、取值范围、常见错误对照，配表前先读一遍。
 
+> **文件名可以带中文后缀**：`character角色.xlsx`、`hit打击点.xlsx` 都行，程序只认前面那段英文
+> （`character` / `hit`）。主键、JSON 产物名、`--only hit` 这种参数一律用英文，改名不影响导出。
+> 但**同一张表只能有一份**：同时存在 `hit.xlsx` 和 `hit打击点.xlsx` 时导出会报歧义并停下，
+> 而不是替你随便挑一个读。
+
 ### 数值一律不填小数：比例用万分比，时间用毫秒
 
 配置表里**没有小数**。按字段语义分两种口径：
@@ -60,7 +69,7 @@ assets/resources/config/*.json（运行时只读这个）
 > **时间为什么不用万分比**：`17000` 到底是 1.7 秒还是 17000 毫秒，读的人分不清。
 > 已经踩过一次——`hit.at` 按毫秒填了，却按万分比解析，13 段全被钳到动画末尾。
 
-> 哪些字段是哪种口径：`config-templates/schema.py` 里类型标 `wf` / `ms` 的字段。
+> 哪些字段是哪种口径：`config-templates/script/schema.py` 里类型标 `wf` / `ms` 的字段。
 > 两份清单与 `GameConfig.ts` 里的 `wf()` / `ms()` / `BATTLE_WF_KEYS` / `BATTLE_MS_KEYS`
 > 由生成器自检逐项比对，两边不一致会报错。
 
@@ -74,20 +83,20 @@ assets/resources/config/*.json（运行时只读这个）
 
 ```bash
 # 只预览差异，不写盘
-python config-templates/export-config.py
+python config-templates/script/export-config.py
 
 # 真正写入 config-templates/json/（覆盖前备份到 config-templates/.backup/）
-python config-templates/export-config.py --write
+python config-templates/script/export-config.py --write
 
 # 只导一张表
-python config-templates/export-config.py --only hit --write
+python config-templates/script/export-config.py --only hit --write
 
 # 只对比客户端与 json/ 的差异，不导入
 python tools/import-config.py --check
 
 # 首次搭建 / 改了 schema.py 的列结构后重建模板
 # （xlsx 已存在时默认跳过，不会覆盖你录入的数据；--force 会先按字段名捞回旧数据）
-python config-templates/gen-templates.py --force
+python config-templates/script/gen-templates.py --force
 ```
 
 ### 差异报告怎么读
@@ -107,7 +116,7 @@ xlsx 正开在 Excel 里没保存）。
 
 ### 列结构只有一个来源
 
-`config-templates/schema.py` 同时驱动三样东西：xlsx 表头、`ConfigTypes.ts`、导出校验。
+`config-templates/script/schema.py` 同时驱动三样东西：xlsx 表头、`ConfigTypes.ts`、导出校验。
 加字段只改这一个文件，然后 `gen-templates.py --force`。
 
 `assets/scripts/fight/ConfigTypes.ts` 是生成产物，**不要手改**。

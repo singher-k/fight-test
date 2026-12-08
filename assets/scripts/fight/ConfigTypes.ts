@@ -1,8 +1,8 @@
 /**
  * 配置表的行结构定义
  *
- * ⚠ 本文件由 config-templates/gen-templates.py 自动生成，请勿手改。
- *   要改字段：编辑 config-templates/schema.py，然后重跑生成器。
+ * ⚠ 本文件由 config-templates/script/gen-templates.py 自动生成，请勿手改。
+ *   要改字段：编辑 config-templates/script/schema.py，然后重跑生成器。
  *
  * 这里只描述「JSON 里长什么样」。运行时用的 CharacterConfig / SkillDef 在
  * BattleConfig.ts 与 SkillTypes.ts，两者由 GameConfig 解析转换而来。
@@ -188,9 +188,9 @@ export interface BuffRow {
     sign?: -1 | 0 | 1;
     /**
      * 属性增减(万分比)
-     * 每项都是万分比：{ "atk": 3000, "moveSpeed": -4000 } = 攻击 +30%、移速 -40%
+     * k:v 成对填，多组用逗号分隔：atk:3000,moveSpeed:-4000 = 攻击 +30%、移速 -40%。k 只认 atk / def / moveSpeed / critRate，v 一律万分比整数
      */
-    stats?: { atk?: number; def?: number; moveSpeed?: number; critRate?: number };
+    stats?: { k: string; v: number }[];
     /**
      * 控制类型
      * 眩晕 / 定身 / 沉默
